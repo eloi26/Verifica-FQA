@@ -7814,23 +7814,36 @@ document.addEventListener("input", function(e){
     return Array.from(expl.querySelectorAll(":scope > .vz-passo"));
   }
 
-  function falarPasso(tok){
-    if(tok !== E.token || E.estado !== "a-falar") return;
-    const p = E.painel; if(!p || !document.contains(p)){ parar(); return; }
-    const total = E.textos.length;
-    if(E.i >= total){ limparRealce(); E.estado = "fim"; dizer(p, "Pronto! Se ficaste com dúvidas, podes ouvir outra vez."); atualizarBotoes(p); E.i = -1; return; }
-    const texto = E.i < 0 ? "Vamos ver a resolução, passo a passo." : E.textos[E.i];
+  function realcar(k){
     limparRealce();
-    if(E.i >= 0){
-      const sp = E.passos[E.i];
-      if(sp){ sp.classList.add("vz-on"); try{ sp.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); }catch(e){} }
-      dizer(p, "Passo " + (E.i + 1) + " de " + total + (E.passos[E.i] ? "" : ""));
-    } else dizer(p, "Vamos ver a resolução, passo a passo.");
-    let u;
-    try{ u = new SpeechSynthesisUtterance(texto); u.voice = voz; u.lang = voz.lang; u.rate = E.rate; u.pitch = 1.05; }catch(e){ parar(); return; }
-    u.onend = () => { if(tok !== E.token) return; E.i++; falarPasso(tok); };
-    u.onerror = ev => { if(tok !== E.token) return; if(ev && (ev.error === "interrupted" || ev.error === "canceled")) return; parar(); };
-    try{ synth.speak(u); }catch(e){ parar(); }
+    const sp = E.passos[k]; const p = E.painel;
+    if(sp){ sp.classList.add("vz-on"); try{ sp.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); }catch(e){} }
+    if(p) dizer(p, "Passo " + (k + 1) + " de " + E.textos.length);
+  }
+  function fim(){
+    const p = E.painel; limparRealce(); E.estado = "fim"; E.i = -1;
+    if(p && document.contains(p)){ dizer(p, "Pronto! Se ficaste com dúvidas, podes ouvir outra vez."); atualizarBotoes(p); }
+  }
+  /* Todos os passos entram de uma vez na fila da voz: o motor encadeia-os sem pausas artificiais entre eles. */
+  function falarDesde(i){
+    const p = E.painel; if(!p || !document.contains(p) || !synth || !voz) return;
+    try{ synth.cancel(); }catch(e){}
+    const tok = ++E.token; E.estado = "a-falar"; E.i = i;
+    atualizarBotoes(p);
+    const total = E.textos.length;
+    if(i >= total){ fim(); return; }
+    dizer(p, i === 0 ? "Vamos ver a resolução, passo a passo." : "Passo " + (i + 1) + " de " + total);
+    for(let k = i; k < total; k++){
+      let u;
+      try{
+        u = new SpeechSynthesisUtterance((k === 0 ? "Vamos ver a resolução, passo a passo. " : "") + E.textos[k]);
+        u.voice = voz; u.lang = voz.lang; u.rate = E.rate; u.pitch = 1;
+      }catch(e){ parar(); return; }
+      u.onstart = () => { if(tok !== E.token) return; E.i = k; realcar(k); };
+      u.onend = () => { if(tok !== E.token) return; if(k === total - 1) fim(); };
+      u.onerror = ev => { if(tok !== E.token) return; if(ev && (ev.error === "interrupted" || ev.error === "canceled")) return; parar(); };
+      try{ synth.speak(u); }catch(e){ parar(); return; }
+    }
   }
 
   function comecar(p, de){
@@ -7840,12 +7853,8 @@ document.addEventListener("input", function(e){
     E.painel = p;
     E.passos = prepararPassos(expl);
     E.textos = E.passos.map(sp => paraFala(sp.innerHTML));
-    // passos que não têm nada para dizer
     for(let k = E.passos.length - 1; k >= 0; k--){ if(!E.textos[k] || E.textos[k] === "."){ E.passos.splice(k, 1); E.textos.splice(k, 1); } }
-    try{ synth.cancel(); }catch(e){}
-    E.token++; E.estado = "a-falar"; E.i = de;
-    atualizarBotoes(p);
-    falarPasso(E.token);
+    falarDesde(Math.max(de, 0));
   }
 
   function aoClicar(ev){
@@ -7854,8 +7863,8 @@ document.addEventListener("input", function(e){
     const p = b.closest(".vz"); if(!p) return;
     const a = b.dataset.vz;
     if(a === "ouvir"){
-      if(E.painel === p && E.estado === "pausa"){ E.estado = "a-falar"; E.token++; atualizarBotoes(p); falarPasso(E.token); }
-      else comecar(p, -1);
+      if(E.painel === p && E.estado === "pausa"){ falarDesde(Math.max(E.i, 0)); }
+      else comecar(p, 0);
     } else if(a === "pausa"){
       if(E.painel === p && E.estado === "a-falar"){
         E.estado = "pausa"; E.token++; try{ synth.cancel(); }catch(e){}
@@ -7869,7 +7878,7 @@ document.addEventListener("input", function(e){
     E.rate = parseFloat(sel.value) || 1; gravarVel(E.rate);
     document.querySelectorAll(".vz-vel select").forEach(s => { s.value = sel.value; });
     const p = sel.closest(".vz");
-    if(E.painel === p && E.estado === "a-falar"){ const i = E.i; E.token++; try{ synth.cancel(); }catch(e){} E.i = i; falarPasso(E.token); }
+    if(E.painel === p && E.estado === "a-falar"){ falarDesde(Math.max(E.i, 0)); }
   }
 
   /* ---------- injeção nos cartões ---------- */
